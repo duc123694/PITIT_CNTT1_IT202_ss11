@@ -727,170 +727,169 @@ SELECT COUNT(*) AS total_notifications FROM notifications;
 -- KHÁ 1
 -- Tạo stored procedure có tham số IN nhận vào p_user_id:
 delimiter $$
-create procedure get_posts_by_user (
+
+create procedure sp_list_posts_by_user (
     in p_user_id int
 )
 begin
-    select 
-        post_id,
-        content,
-        created_at
-    from posts
-    where user_id = p_user_id
-    order by created_at desc;
+    if not exists (select 1 from users where user_id = p_user_id) then
+        select 'user khong ton tai' as message;
+    else
+        select 
+            p.post_id,
+            p.content,
+            p.created_at
+        from posts p
+        where p.user_id = p_user_id
+        order by p.created_at desc;
+    end if;
 end $$
+
 delimiter ;
 
--- Gọi lại thủ tục vừa tạo với user cụ thể mà bạn muốn
-call get_posts_by_user(1);
+call sp_list_posts_by_user(1);
 
--- Xóa thủ tục vừa tạo.
-drop procedure if exists get_posts_by_user;
+drop procedure if exists sp_list_posts_by_user;
 
 
 -- KHÁ 2
 -- Tính tổng like của bài viết
 delimiter $$
-create procedure calculatepostlikes (
+
+create procedure sp_count_post_likes (
     in p_post_id int,
-    out total_likes int
+    out p_like_total int
 )
 begin
-    select count(*) 
-    into total_likes
-    from likes
-    where post_id = p_post_id;
+    if not exists (select 1 from posts where post_id = p_post_id) then
+        set p_like_total = -1;
+    else
+        select count(*)
+        into p_like_total
+        from likes
+        where post_id = p_post_id;
+    end if;
 end $$
+
 delimiter ;
 
--- Thực hiện gọi stored procedure CalculatePostLikes với một post cụ thể và truy vấn giá trị của tham số OUT total_likes sau khi thủ tục thực thi.
-call calculatepostlikes(3, @total_likes);
+call sp_count_post_likes(3, @likes);
+select @likes as total_likes;
 
--- Xóa thủ tục vừa mới tạo trên
-drop procedure if exists calculatepostlikes;
-
+drop procedure if exists sp_count_post_likes;
 
 -- GIỎI 3
 -- Viết stored procedure tên CalculateBonusPoints nhận hai tham số
 delimiter $$
-create procedure calculatebonuspoints (
+
+create procedure sp_update_bonus_points (
     in p_user_id int,
-    inout p_bonus_points int
+    inout p_points int
 )
 begin
-    declare post_count int;
+    declare total_posts int;
+
     select count(*)
-    into post_count
+    into total_posts
     from posts
     where user_id = p_user_id;
-    if post_count >= 20 then
-        set p_bonus_points = p_bonus_points + 100;
-    elseif post_count >= 10 then
-        set p_bonus_points = p_bonus_points + 50;
+
+    if total_posts >= 15 then
+        set p_points = p_points + 80;
+    elseif total_posts >= 5 then
+        set p_points = p_points + 30;
     else
-        set p_bonus_points = p_bonus_points;
+        set p_points = p_points + 10;
     end if;
 end $$
+
 delimiter ;
 
--- Gọi thủ tục trên với giá trị id user và p_bonus_points bất kì mà bạn muốn cập nhật
-set @bonus_points = 100;
-call calculatebonuspoints(2, @bonus_points);
+set @points = 100;
+call sp_update_bonus_points(2, @points);
+select @points as bonus_points;
 
--- Select ra p_bonus_points 
-select @bonus_points as bonus_points;
-
--- Xóa thủ tục mới khởi tạo trên 
-drop procedure if exists calculatebonuspoints;
-
+drop procedure if exists sp_update_bonus_points;
 
 -- GIỎI 4
 --  Viết procedure tên CreatePostWithValidation nhận IN p_user_id (INT), IN p_content (TEXT).
 delimiter $$
-create procedure createpostwithvalidation (
+
+create procedure sp_create_post_safe (
     in p_user_id int,
     in p_content text,
-    out result_message varchar(255)
+    out p_message varchar(255)
 )
 begin
-    if char_length(p_content) < 5 then
-        set result_message = 'noi dung qua ngan';
+    if not exists (select 1 from users where user_id = p_user_id) then
+        set p_message = 'user khong ton tai';
+    elseif char_length(trim(p_content)) < 10 then
+        set p_message = 'noi dung phai it nhat 10 ky tu';
     else
-        insert into posts (user_id, content, created_at)
-        values (p_user_id, p_content, now());
+        insert into posts (user_id, content)
+        values (p_user_id, p_content);
 
-        set result_message = 'them bai viet thanh cong';
+        set p_message = 'dang bai thanh cong';
     end if;
 end $$
+
 delimiter ;
 
--- Gọi thủ tục và thử insert các trường hợp 
-call createpostwithvalidation(1, 'hi', @result_message); -- trường hợp 1: nội dung quá ngắn (< 5 ký tự)
-call createpostwithvalidation(1, 'day la bai viet hop le', @result_message); -- trường hợp 2: nội dung hợp lệ
+call sp_create_post_safe(1, 'ngan', @msg);
+call sp_create_post_safe(1, 'day la noi dung bai viet hop le', @msg);
+select @msg as result_message;
 
--- Kiểm tra các kết quả
-select @result_message as result_message;
-
--- Xóa thủ tục vừa khởi tạo trên
-drop procedure if exists createpostwithvalidation;
-
+drop procedure if exists sp_create_post_safe;
 
 -- XUẤT SẮC 5
 -- Viết procedure tên CalculateUserActivityScore nhận IN p_user_id (INT), trả về OUT activity_score (INT).
 delimiter $$
-create procedure calculateuseractivityscore (
+
+create procedure sp_user_activity_report (
     in p_user_id int,
-    out activity_score int,
-    out activity_level varchar(50)
+    out p_score int,
+    out p_rank varchar(50)
 )
 begin
-    declare post_count int default 0;
-    declare comment_count int default 0;
-    declare like_count int default 0;
-    
-    -- Đếm số bài viết
-    select count(*)
-    into post_count
+    declare v_posts int default 0;
+    declare v_comments int default 0;
+    declare v_likes int default 0;
+
+    select count(*) into v_posts
     from posts
     where user_id = p_user_id;
 
-    -- Đếm số comment
-    select count(*)
-    into comment_count
+    select count(*) into v_comments
     from comments
     where user_id = p_user_id;
 
-    -- Đếm số like nhận được bài viết của user
     select count(*)
-    into like_count
+    into v_likes
     from likes l
     join posts p on l.post_id = p.post_id
     where p.user_id = p_user_id;
 
-    -- Tính tổng điểm
-    set activity_score =
-        post_count * 10 +
-        comment_count * 5 +
-        like_count * 3;
+    set p_score =
+        v_posts * 15 +
+        v_comments * 7 +
+        v_likes * 5;
 
-    -- Xác định mục hoạt động
-    case
-        when activity_score > 500 then
-            set activity_level = 'rat tich cuc';
-        when activity_score between 200 and 500 then
-            set activity_level = 'tich cuc';
-        else
-            set activity_level = 'binh thuong';
-    end case;
+    if p_score >= 400 then
+        set p_rank = 'rat nang dong';
+    elseif p_score >= 250 then
+        set p_rank = 'nang dong';
+    elseif p_score >= 100 then
+        set p_rank = 'trung binh';
+    else
+        set p_rank = 'it hoat dong';
+    end if;
 end $$
+
 delimiter ;
 
---  Gọi thủ tục trên select ra activity_score và activity_level
-call calculateuseractivityscore(1, @activity_score, @activity_level);
-select 
-    @activity_score as activity_score,
-    @activity_level as activity_level;
+call sp_user_activity_report(1, @score, @rank);
+select @score as activity_score, @rank as activity_level;
 
--- Xóa thủ tục vừa khởi tạo trên
-drop procedure if exists calculateuseractivityscore;
+drop procedure if exists sp_user_activity_report;
+
 
